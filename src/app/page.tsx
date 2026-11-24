@@ -48,7 +48,7 @@ export default async function Landing() {
             {[
               { value: "Create", label: "Say who it is for and what would change" },
               { value: "Plan", label: "Dated milestones and a definition of done" },
-              { value: "Prove", label: "Evidence a coach validates, level by level" },
+              { value: "Prove", label: "A coach reads it and says yes or says what is missing" },
             ].map((stat) => (
               <div key={stat.label}>
                 <dt className="text-3xl font-bold">{stat.value}</dt>

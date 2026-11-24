@@ -48,7 +48,7 @@ export default function HowItWorks() {
         <h2 className="text-2xl font-bold tracking-tight text-ink">What happens here</h2>
         <ol className="mt-6 space-y-3">
           {[
-            ["Start a project", "Your own idea, or one from the catalogue. A working title is enough to begin."],
+            ["Start a project", "Your own idea, or one off the ideas board. A working title is enough to begin."],
             ["Write the Impact Proposal", "The three questions above, plus what you will deliver, what you need, and the main risk. Every field shows you a strong answer and a weak one."],
             ["Send it to a coach", "They read it and either approve it or send it back saying what is missing."],
             ["Revise and send it again", "Sent back is not failed. It means someone told you exactly what would make it work."],

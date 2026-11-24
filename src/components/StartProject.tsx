@@ -187,11 +187,11 @@ export function StartProject({ coaches, large = false }: { coaches: Coach[]; lar
 
         {step === 1 ? (
           <p className="mt-3 border-t border-line pt-3 text-sm text-muted">
-            Or{" "}
+            Stuck for an idea? See what other students have put on the{" "}
             <a href="/projects" className="font-semibold text-royal-purple underline">
-              look through the catalogue
-            </a>{" "}
-            for inspiration — it is a starting point, not a closed menu.
+              ideas board
+            </a>
+            .
           </p>
         ) : null}
       </Modal>

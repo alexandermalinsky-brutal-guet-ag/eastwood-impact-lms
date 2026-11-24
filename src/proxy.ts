@@ -4,7 +4,7 @@ import { authConfig } from "@/auth.config";
 
 const { auth } = NextAuth(authConfig);
 
-const PUBLIC_PREFIXES = ["/signin", "/api/auth", "/api/calendar"];
+const PUBLIC_PREFIXES = ["/signin", "/api/auth"];
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;
