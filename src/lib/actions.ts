@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { hash } from "bcryptjs";
+import { del } from "@vercel/blob";
 
 import { auth } from "@/auth";
 import { canManageUsers } from "@/lib/access";
@@ -14,6 +15,7 @@ import { db } from "@/db";
 import {
   attendance,
   attendanceSessions,
+  coachResources,
   enrolments,
   projectIdeas,
   users,
@@ -476,4 +478,88 @@ export async function resetPassword(userId: string) {
   if (!row) throw new Error("Account not found.");
 
   return { email: row.email, password, generated: true };
+}
+
+/**
+ * Only coaches and admins put things on the Resources page. The upload route
+ * makes the same check before it hands out a token — this one guards the row,
+ * that one guards the file, and neither is reachable from the other.
+ */
+async function requireCoach() {
+  const user = await requireUser();
+  if (user.role === "student") throw new Error("Only coaches can add resources.");
+  return user;
+}
+
+/** Vercel Blob serves from a per-store subdomain. Anything else is not ours. */
+function blobUrl(value: unknown): string {
+  const raw = z.string().trim().min(1).max(600).parse(value);
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("That file did not upload properly. Try again.");
+  }
+  // The client hands back the URL it was given, so this is a sanity check on
+  // our own round trip rather than a defence against a forged one — but a row
+  // pointing at someone else's domain would be a link students follow.
+  if (
+    parsed.protocol !== "https:" ||
+    !parsed.hostname.endsWith(".blob.vercel-storage.com")
+  ) {
+    throw new Error("That file did not upload properly. Try again.");
+  }
+  return parsed.toString();
+}
+
+/**
+ * Records a file a coach has just uploaded. The bytes are already in the blob
+ * store by the time this runs — the browser put them there — so this only
+ * writes the row that makes them findable.
+ */
+export async function saveCoachResource(formData: FormData) {
+  const user = await requireCoach();
+
+  const title = z
+    .string()
+    .trim()
+    .min(3, "Give the file a title.")
+    .max(120)
+    .parse(formData.get("title"));
+  const note = z.string().trim().max(500).parse(formData.get("note") ?? "");
+  const url = blobUrl(formData.get("url"));
+  const pathname = z.string().trim().min(1).max(600).parse(formData.get("pathname"));
+  const fileName = z.string().trim().max(260).parse(formData.get("fileName") ?? "");
+  const contentType = z.string().trim().max(160).parse(formData.get("contentType") ?? "");
+  const size = z.coerce.number().int().min(0).max(26_214_400).catch(0).parse(formData.get("size") ?? 0);
+
+  await db().insert(coachResources).values({
+    title, note, url, pathname, fileName, contentType, size,
+    uploadedById: user.id,
+    uploadedByName: user.name ?? user.email ?? "A coach",
+  });
+
+  revalidatePath("/toolkit");
+}
+
+/**
+ * Takes a file down — the row and the blob together. If the blob delete fails
+ * the row stays, because a listed file that 404s is a smaller problem than an
+ * orphaned blob nobody can see to clean up.
+ */
+export async function removeCoachResource(resourceId: string) {
+  await requireCoach();
+  const id = z.string().trim().max(60).parse(resourceId);
+
+  const [row] = await db()
+    .select({ url: coachResources.url })
+    .from(coachResources)
+    .where(eq(coachResources.id, id))
+    .limit(1);
+  if (!row) throw new Error("That file is already gone.");
+
+  await del(row.url);
+  await db().delete(coachResources).where(eq(coachResources.id, id));
+
+  revalidatePath("/toolkit");
 }

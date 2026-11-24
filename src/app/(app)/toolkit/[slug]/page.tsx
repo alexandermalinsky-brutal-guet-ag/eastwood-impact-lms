@@ -37,7 +37,7 @@ export default async function ResourcePage({
         href="/toolkit"
         className="text-sm font-semibold text-muted hover:text-royal-purple"
       >
-        ← Toolkit
+        ← Resources
       </Link>
 
       <header className="mt-4 max-w-2xl">

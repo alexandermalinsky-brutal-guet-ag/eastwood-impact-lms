@@ -1,18 +1,32 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { auth } from "@/auth";
+import { CoachFiles } from "@/components/CoachFiles";
 import { Empty, SectionHeading } from "@/components/ui";
 import { documents, practicesByPhase, resources } from "@/lib/curriculum";
+import { formatRelative } from "@/lib/dates";
 import { PHASES_OF_WORK } from "@/lib/handbook";
+import { coachResourceList } from "@/lib/queries";
 
-export const metadata: Metadata = { title: "Toolkit" };
+export const metadata: Metadata = { title: "Resources" };
+export const dynamic = "force-dynamic";
 
 /**
  * Practices shown inside the phase where they help, rather than as an A-Z
  * list. Pages nobody has written are hidden — a menu of blank entries is
  * worse than a short menu.
  */
-export default function ToolkitPage() {
+export default async function ToolkitPage() {
+  const session = await auth();
+  const user = session!.user;
+  const rows = await coachResourceList();
+
+  // "a month ago" is computed here, not in the card: it reads the clock, and
+  // doing that again during hydration would tear the page.
+  const now = new Date();
+  const files = rows.map((f) => ({ ...f, posted: formatRelative(f.createdAt, now) }));
+
   const other = resources.filter(
     (r) => !r.phase && r.category !== "Documentation" && r.category !== "Evidence base",
   );
@@ -20,7 +34,7 @@ export default function ToolkitPage() {
   return (
     <>
       <SectionHeading
-        eyebrow="Toolkit"
+        eyebrow="Resources"
         title="Ways of working, when you need them"
         description="Each one is a method you can borrow. They are grouped by the point in a project where they actually help."
       />
@@ -72,6 +86,8 @@ export default function ToolkitPage() {
             </div>
           </section>
         ) : null}
+
+        <CoachFiles files={files} canManage={user.role !== "student"} />
 
         <section>
           <h2 className="mb-1 text-xl font-bold tracking-tight text-ink">Where this comes from</h2>

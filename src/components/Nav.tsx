@@ -13,7 +13,7 @@ import type { Role } from "@/db/schema";
 const LINKS = [
   { href: "/dashboard", label: "Home" },
   { href: "/projects", label: "Project Hub" },
-  { href: "/toolkit", label: "Toolkit" },
+  { href: "/toolkit", label: "Resources" },
   { href: "/profile", label: "Profile" },
 ];
 

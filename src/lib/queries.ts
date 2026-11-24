@@ -4,6 +4,7 @@ import { db, isDatabaseConfigured } from "@/db";
 import {
   attendance,
   attendanceSessions,
+  coachResources,
   enrolments,
   projectIdeas,
   users,
@@ -168,6 +169,17 @@ export async function projectIdeaList() {
       .from(projectIdeas)
       .orderBy(desc(projectIdeas.createdAt)),
     [] as (typeof projectIdeas.$inferSelect)[],
+  );
+}
+
+/** Files coaches have put on the Resources page, newest first. */
+export async function coachResourceList() {
+  return safe(() =>
+    db()
+      .select()
+      .from(coachResources)
+      .orderBy(desc(coachResources.createdAt)),
+    [] as (typeof coachResources.$inferSelect)[],
   );
 }
 
