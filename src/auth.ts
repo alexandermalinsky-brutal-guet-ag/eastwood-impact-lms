@@ -74,9 +74,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (account?.provider !== "google") return true;
 
       const email = user.email?.toLowerCase();
-      const domain = process.env.ALLOWED_EMAIL_DOMAIN;
+      // Comma-separated: the school uses more than one address.
+      const domains = (process.env.ALLOWED_EMAIL_DOMAIN ?? "")
+        .split(",").map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
       if (!email) return false;
-      if (domain && !email.endsWith(`@${domain}`)) return false;
+      if (domains.length && !domains.some((d) => email.endsWith(`@${d}`))) return false;
       if (!isDatabaseConfigured()) return false;
 
       const [existing] = await db()

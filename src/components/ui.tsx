@@ -125,3 +125,22 @@ export function buttonClass(
   };
   return `${base} ${variants[variant]}`;
 }
+
+/** Nothing when there is nothing to say, so callers need no conditional. */
+export function ErrorNote({ children, className = "" }: { children?: ReactNode; className?: string }) {
+  if (!children) return null;
+  return (
+    <p
+      role="alert"
+      className={`rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 ${className}`}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** The one look for every text box, so a new form cannot drift from the rest. */
+export const inputClass =
+  "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm leading-relaxed text-ink placeholder:text-muted/60 disabled:opacity-60";
+
+export const labelClass = "block text-xs font-bold uppercase tracking-wider text-muted";

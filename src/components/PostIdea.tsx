@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { addProjectIdea } from "@/lib/actions";
+import { unwrap } from "@/lib/unwrap";
 import { Modal } from "@/components/Modal";
 import { Button, buttonClass } from "@/components/ui";
 
@@ -34,7 +35,7 @@ export function PostIdea() {
             start(async () => {
               setError("");
               try {
-                await addProjectIdea(fd);
+                await unwrap(addProjectIdea(fd));
                 close();
                 router.refresh();
               } catch (e) {

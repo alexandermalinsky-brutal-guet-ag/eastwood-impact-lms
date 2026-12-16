@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
 import { approveProposal, returnProposal } from "@/lib/actions";
-import { buttonClass } from "@/components/ui";
+import { ErrorNote, buttonClass } from "@/components/ui";
+import { useAction } from "@/components/useAction";
 import { formatDate } from "@/lib/dates";
 
 /**
@@ -28,20 +29,8 @@ export function CoachQueue({
   /** Whoever is reading, so their own students are obvious at a glance. */
   meId: string;
 }) {
-  const [pending, start] = useTransition();
-  const [error, setError] = useState("");
+  const { pending, error, run, submit } = useAction();
   const [returning, setReturning] = useState<string | null>(null);
-
-  function run(work: () => Promise<void>) {
-    start(async () => {
-      setError("");
-      try {
-        await work();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "That did not work.");
-      }
-    });
-  }
 
   if (proposals.length === 0) {
     return (
@@ -56,11 +45,7 @@ export function CoachQueue({
 
   return (
     <>
-      {error ? (
-        <p className="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
-          {error}
-        </p>
-      ) : null}
+      <ErrorNote className="mb-4">{error}</ErrorNote>
 
       <ul className="space-y-3">
         {proposals.map((item) => (
@@ -97,12 +82,7 @@ export function CoachQueue({
               {returning === item.enrolmentId ? (
                 <form
                   className="w-full space-y-2"
-                  action={(fd) =>
-                    run(async () => {
-                      await returnProposal(item.enrolmentId, fd);
-                      setReturning(null);
-                    })
-                  }
+                  onSubmit={submit((fd) => returnProposal(item.enrolmentId, fd), () => setReturning(null))}
                 >
                   <textarea
                     name="comment" rows={2} required maxLength={2000}

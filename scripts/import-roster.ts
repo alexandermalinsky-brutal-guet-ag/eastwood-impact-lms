@@ -16,105 +16,28 @@
  * Passwords are generated, never taken from the file, and written to a
  * gitignored credentials CSV for you to distribute individually. Re-running is
  * safe: an existing email is updated, never duplicated, and its password is
- * left alone unless you pass --reset-existing.
+ * left alone unless you pass --reset-existing. For someone already on the
+ * platform, a missing column or blank cell leaves that detail as it is, and
+ * an archived account stays archived.
+ *
+ * The file format itself is defined in src/lib/roster.ts, shared with the
+ * Accounts page so the two importers cannot disagree about who is on the roll.
  */
-import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { hash } from "bcryptjs";
 import { inArray } from "drizzle-orm";
 
 import { db, isDatabaseConfigured } from "../src/db";
-import { users, type Role } from "../src/db/schema";
-
-type Phase = "exploration" | "execution" | "legacy";
-
-const ROLES: Role[] = ["student", "coach", "admin"];
-const PHASES: Phase[] = ["exploration", "execution", "legacy"];
+import { users } from "../src/db/schema";
+import { generatePassword } from "../src/lib/passwords";
+import { PHASES, newAccount, readRoster, rosterPatch } from "../src/lib/roster";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i === -1 ? undefined : process.argv[i + 1];
 }
 const flag = (name: string) => process.argv.includes(`--${name}`);
-
-/** Minimal CSV reader: handles quoted fields and embedded commas. */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') { field += '"'; i += 1; }
-      else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
-    else if (ch !== "\r") field += ch;
-  }
-  if (field || row.length) { row.push(field); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c.trim()));
-}
-
-/** Readable but high-entropy, from an alphabet with no look-alike characters. */
-function generatePassword(): string {
-  const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-  const chars = Array.from(randomBytes(20), (b) => alphabet[b % alphabet.length]);
-  return [0, 5, 10, 15].map((i) => chars.slice(i, i + 5).join("")).join("-");
-}
-
-type Row = { email: string; name: string; grade: string | null; phase: Phase; role: Role; line: number };
-
-function readRoster(file: string): { rows: Row[]; problems: string[] } {
-  const table = parseCsv(readFileSync(file, "utf8"));
-  if (table.length < 2) throw new Error("The CSV needs a header row and at least one student.");
-
-  const header = table[0].map((h) => h.trim().toLowerCase());
-  const col = (n: string) => header.indexOf(n);
-  if (col("email") === -1) {
-    throw new Error(`No "email" column. Found: ${header.join(", ")}`);
-  }
-
-  const rows: Row[] = [];
-  const problems: string[] = [];
-  const seen = new Set<string>();
-
-  table.slice(1).forEach((cells, i) => {
-    const line = i + 2;
-    const get = (n: string) => (col(n) === -1 ? "" : (cells[col(n)] ?? "").trim());
-
-    const email = get("email").toLowerCase();
-    if (!email.includes("@")) { problems.push(`line ${line}: "${email}" is not an email`); return; }
-    if (seen.has(email)) { problems.push(`line ${line}: ${email} appears twice in the file`); return; }
-    seen.add(email);
-
-    const rawPhase = get("phase").toLowerCase();
-    if (rawPhase && !PHASES.includes(rawPhase as Phase)) {
-      problems.push(`line ${line}: phase "${rawPhase}" is not one of ${PHASES.join(", ")}`);
-      return;
-    }
-    const rawRole = get("role").toLowerCase();
-    if (rawRole && !ROLES.includes(rawRole as Role)) {
-      problems.push(`line ${line}: role "${rawRole}" is not one of ${ROLES.join(", ")}`);
-      return;
-    }
-
-    rows.push({
-      email,
-      name: get("name") || email.split("@")[0],
-      grade: get("grade") || null,
-      phase: (rawPhase || "exploration") as Phase,
-      role: (rawRole || "student") as Role,
-      line,
-    });
-  });
-
-  return { rows, problems };
-}
 
 async function main() {
   if (!isDatabaseConfigured()) {
@@ -124,12 +47,12 @@ async function main() {
 
   const file = arg("file");
   if (!file) {
-    console.error('Pass a CSV: npm run roster -- --file roster.csv [--commit]');
+    console.error("Pass a CSV: npm run roster -- --file roster.csv [--commit]");
     process.exit(1);
   }
 
   const academicYear = arg("year") ?? null;
-  const { rows, problems } = readRoster(file);
+  const { rows, problems } = readRoster(readFileSync(file, "utf8"));
 
   if (problems.length) {
     console.error(`\n${problems.length} problem(s) in ${file}:\n`);
@@ -137,26 +60,45 @@ async function main() {
     console.error("\nNothing was written. Fix the file and run again.\n");
     process.exit(1);
   }
+  if (rows.length === 0) {
+    console.error(`\n${file} has a header but nobody under it.\n`);
+    process.exit(1);
+  }
 
   // One query rather than one per row, so a 300-student roster is fast.
   const existing = await db()
     .select({ email: users.email })
     .from(users)
-    .where(inArray(users.email, rows.map((r) => r.email)));
+    .where(
+      inArray(
+        users.email,
+        rows.map((r) => r.email),
+      ),
+    );
   const known = new Set(existing.map((e) => e.email));
 
   const toCreate = rows.filter((r) => !known.has(r.email));
   const toUpdate = rows.filter((r) => known.has(r.email));
 
   console.log(`\n${file}`);
-  console.log(`  ${rows.length} row(s): ${toCreate.length} new, ${toUpdate.length} already on the platform`);
+  console.log(
+    `  ${rows.length} row(s): ${toCreate.length} new, ${toUpdate.length} already on the platform`,
+  );
   if (academicYear) console.log(`  academic year: ${academicYear}`);
-  const byPhase = PHASES.map((p) => `${rows.filter((r) => r.phase === p).length} ${p}`).join(" · ");
-  console.log(`  ${byPhase}`);
+  const byPhase = PHASES.map((p) => `${toCreate.filter((r) => newAccount(r).phase === p).length} ${p}`).join(" · ");
+  console.log(`  new accounts by phase: ${byPhase}`);
 
   if (!flag("commit")) {
     console.log("\nDry run — nothing written. Add --commit to create these accounts.\n");
-    rows.slice(0, 5).forEach((r) => console.log(`    ${r.email}  ${r.role}  ${r.phase}${r.grade ? `  grade ${r.grade}` : ""}`));
+    rows
+      .slice(0, 5)
+      .forEach((r) =>
+        console.log(
+          known.has(r.email)
+            ? `    ${r.email}  update: ${Object.entries(rosterPatch(r)).map(([k, v]) => `${k}=${v}`).join(", ") || "nothing to change"}`
+            : `    ${r.email}  new: ${Object.values(newAccount(r)).filter(Boolean).join("  ")}`,
+        ),
+      );
     if (rows.length > 5) console.log(`    … and ${rows.length - 5} more`);
     console.log("");
     return;
@@ -168,29 +110,25 @@ async function main() {
     const password = generatePassword();
     await db().insert(users).values({
       email: row.email,
-      name: row.name,
-      role: row.role,
-      grade: row.grade,
-      phase: row.phase,
+      ...newAccount(row),
       academicYear,
       passwordHash: await hash(password, 10),
     });
-    credentials.push(`${row.email},"${row.name}",${password}`);
+    credentials.push(`${row.email},"${newAccount(row).name}",${password}`);
   }
 
   // Existing people keep their password unless you explicitly ask otherwise —
   // re-importing a roster should never lock the school out mid-term.
   const resetExisting = flag("reset-existing");
   for (const row of toUpdate) {
-    const patch: Record<string, unknown> = {
-      name: row.name, role: row.role, grade: row.grade, phase: row.phase, active: true,
-    };
+    const patch: Record<string, unknown> = { ...rosterPatch(row) };
     if (academicYear) patch.academicYear = academicYear;
     if (resetExisting) {
       const password = generatePassword();
       patch.passwordHash = await hash(password, 10);
-      credentials.push(`${row.email},"${row.name}",${password}`);
+      credentials.push(`${row.email},"${newAccount(row).name}",${password}`);
     }
+    if (Object.keys(patch).length === 0) continue;
     await db().update(users).set(patch).where(inArray(users.email, [row.email]));
   }
 

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { removeProjectIdea, startOwnProject } from "@/lib/actions";
+import { unwrap } from "@/lib/unwrap";
 import { CoachChoice, type Coach } from "@/components/CoachChoice";
 import { Modal } from "@/components/Modal";
 import { buttonClass } from "@/components/ui";
@@ -121,7 +122,7 @@ export function ProjectIdeas({
                     type="button"
                     disabled={pending}
                     aria-label={`Remove ${idea.title}`}
-                    onClick={() => run(() => removeProjectIdea(idea.id))}
+                    onClick={() => run(() => unwrap(removeProjectIdea(idea.id)))}
                     className="rounded-lg px-2.5 py-1 text-xs font-bold text-muted hover:text-red-700"
                   >
                     Remove
@@ -148,7 +149,7 @@ export function ProjectIdeas({
               fd.set("title", idea.title);
               fd.set("summary", idea.summary);
               fd.set("coachId", coachId);
-              const slug = await startOwnProject(fd);
+              const slug = await unwrap(startOwnProject(fd));
               setTaking(null);
               router.push(`/projects/${slug}`);
             });

@@ -38,6 +38,12 @@ export default async function Landing() {
               >
                 Sign in
               </Link>
+              <Link
+                href="/showcase"
+                className="rounded-lg border border-white/30 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-white/10"
+              >
+                See finished projects
+              </Link>
               <span className="text-sm text-white/60">
                 School accounts only
               </span>
@@ -47,8 +53,8 @@ export default async function Landing() {
           <dl className="mt-20 grid max-w-2xl grid-cols-3 gap-6 border-t border-white/15 pt-8">
             {[
               { value: "Create", label: "Say who it is for and what would change" },
-              { value: "Plan", label: "Dated milestones and a definition of done" },
-              { value: "Prove", label: "A coach reads it and says yes or says what is missing" },
+              { value: "Agree", label: "A coach agrees it, or says what is missing" },
+              { value: "Prove", label: "Measure the same thing again at the end" },
             ].map((stat) => (
               <div key={stat.label}>
                 <dt className="text-3xl font-bold">{stat.value}</dt>

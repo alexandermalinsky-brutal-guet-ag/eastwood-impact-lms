@@ -54,6 +54,9 @@ export const users = pgTable("user", {
   /** Soft-archive, so a leaver's record survives without them signing in. */
   active: boolean("active").notNull().default(true),
 
+  /** Their own switch, on the profile page. Off means no email, ever. */
+  emailAlerts: boolean("emailAlerts").notNull().default(true),
+
   createdAt: timestamp("createdAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -153,10 +156,220 @@ export const enrolments = pgTable(
      */
     withdrawnAt: timestamp("withdrawnAt", { mode: "date", withTimezone: true }),
     withdrawnReason: text("withdrawnReason").notNull().default(""),
+
+    /**
+     * The other half of the indicator: the number measured a second time. A
+     * project is finished when this exists and the student has said what
+     * happened — never because somebody pressed "mark complete".
+     */
+    indicatorResult: text("indicatorResult").notNull().default(""),
+    resultNote: text("resultNote").notNull().default(""),
+    /** Optional, and a number rather than prose so it can be added up. */
+    peopleReached: integer("peopleReached"),
+    finishedAt: timestamp("finishedAt", { mode: "date", withTimezone: true }),
+
+    /**
+     * The public showcase. These are minors' projects on an open web page, so
+     * it takes two people: the student asks, a coach publishes. Anything the
+     * student changes afterwards takes it down until a coach looks again.
+     */
+    showcaseSummary: text("showcaseSummary").notNull().default(""),
+    /** Show the student's first name. Off unless they tick it. */
+    showcaseName: boolean("showcaseName").notNull().default(false),
+    showcaseRequestedAt: timestamp("showcaseRequestedAt", { mode: "date", withTimezone: true }),
+    showcasePublishedAt: timestamp("showcasePublishedAt", { mode: "date", withTimezone: true }),
+    showcasePublishedByName: text("showcasePublishedByName").notNull().default(""),
   },
   (t) => [
     uniqueIndex("enrolment_user_project_idx").on(t.userId, t.projectSlug),
     index("enrolment_project_idx").on(t.projectSlug),
+  ],
+);
+
+/**
+ * Everyone else on a project. The enrolment stays the single record of the
+ * project and belongs to whoever started it; teammates hang off it. The
+ * alternative — one enrolment each — would have meant several copies of one
+ * proposal, and a coach approving only one of them.
+ */
+export const projectMembers = pgTable(
+  "projectMember",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    enrolmentId: text("enrolmentId")
+      .notNull()
+      .references(() => enrolments.id, { onDelete: "cascade" }),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addedAt: timestamp("addedAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("project_member_idx").on(t.enrolmentId, t.userId),
+    index("project_member_user_idx").on(t.userId),
+  ],
+);
+
+/**
+ * Every round between a student and a coach. The enrolment holds only where a
+ * proposal stands now; this is how it got there, so a coach's comment is not
+ * lost the moment the student acts on it.
+ */
+export const proposalReviews = pgTable(
+  "proposalReview",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    enrolmentId: text("enrolmentId")
+      .notNull()
+      .references(() => enrolments.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"submitted" | "returned" | "approved">().notNull(),
+    comment: text("comment").notNull().default(""),
+    byName: text("byName").notNull().default(""),
+    createdAt: timestamp("createdAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("proposal_review_enrolment_idx").on(t.enrolmentId, t.createdAt)],
+);
+
+/**
+ * The weekly check-in: what I did, what is next, what is blocking me. One per
+ * person per week — writing a second one that week edits the first.
+ */
+export const checkIns = pgTable(
+  "checkIn",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    enrolmentId: text("enrolmentId")
+      .notNull()
+      .references(() => enrolments.id, { onDelete: "cascade" }),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    byName: text("byName").notNull().default(""),
+    /** The Monday of the week it covers, "2026-12-14". */
+    weekOf: text("weekOf").notNull(),
+    did: text("did").notNull(),
+    next: text("next").notNull(),
+    /** Empty means nothing is blocking them. Anything else flags the coach. */
+    blocker: text("blocker").notNull().default(""),
+    /** 1–5. Optional: a number someone is forced to give is not a signal. */
+    confidence: integer("confidence"),
+    /** Answering a blocker is what clears the flag. */
+    coachReply: text("coachReply").notNull().default(""),
+    repliedByName: text("repliedByName").notNull().default(""),
+    repliedAt: timestamp("repliedAt", { mode: "date", withTimezone: true }),
+    createdAt: timestamp("createdAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("check_in_week_idx").on(t.enrolmentId, t.userId, t.weekOf),
+    index("check_in_enrolment_idx").on(t.enrolmentId, t.weekOf),
+  ],
+);
+
+/**
+ * Proof that something happened: a photo, a file or a link. Files are private
+ * — they are photographs of students — so `pathname` is served through
+ * /api/files after a permission check and is never a public URL.
+ */
+export const evidence = pgTable(
+  "evidence",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    enrolmentId: text("enrolmentId")
+      .notNull()
+      .references(() => enrolments.id, { onDelete: "cascade" }),
+    userId: text("userId").references(() => users.id, { onDelete: "set null" }),
+    byName: text("byName").notNull().default(""),
+    caption: text("caption").notNull(),
+    kind: text("kind").$type<"link" | "file">().notNull(),
+    /** The address, for a link. Empty for a file. */
+    url: text("url").notNull().default(""),
+    /** The file store's key, for a file. Empty for a link. */
+    pathname: text("pathname").notNull().default(""),
+    fileName: text("fileName").notNull().default(""),
+    contentType: text("contentType").notNull().default(""),
+    size: integer("size").notNull().default(0),
+    createdAt: timestamp("createdAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("evidence_enrolment_idx").on(t.enrolmentId, t.createdAt)],
+);
+
+/**
+ * Skill badges. What each one is lives in src/lib/badges.ts; this is who has
+ * asked for it and who said yes. Claimed with proof, awarded by a coach —
+ * nothing here is earned by turning up.
+ */
+export const badges = pgTable(
+  "badge",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    badgeKey: text("badgeKey").notNull(),
+    proof: text("proof").notNull(),
+    claimedAt: timestamp("claimedAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    awardedAt: timestamp("awardedAt", { mode: "date", withTimezone: true }),
+    awardedByName: text("awardedByName").notNull().default(""),
+    /** Why a coach said not yet. Claiming again clears it. */
+    returnedComment: text("returnedComment").notNull().default(""),
+  },
+  (t) => [uniqueIndex("badge_user_key_idx").on(t.userId, t.badgeKey)],
+);
+
+/**
+ * AI feedback on a draft. Kept, and shown to the coach as well as the
+ * student: what a tool said to a minor should be visible to the adult
+ * responsible for them.
+ */
+export const draftFeedback = pgTable(
+  "draftFeedback",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    enrolmentId: text("enrolmentId")
+      .notNull()
+      .references(() => enrolments.id, { onDelete: "cascade" }),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    strength: text("strength").notNull(),
+    questions: text("questions").array().notNull(),
+    createdAt: timestamp("createdAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("draft_feedback_enrolment_idx").on(t.enrolmentId, t.createdAt),
+    index("draft_feedback_user_idx").on(t.userId, t.createdAt),
+  ],
+);
+
+/**
+ * Leaving campus during the day: asked for, approved by staff, then the
+ * student signs out and back in. `day` and `backBy` are the school's own
+ * calendar day and clock time, so nothing here shifts with a server's zone.
+ */
+export type PassStatus = "requested" | "approved" | "declined" | "cancelled";
+
+export const campusPasses = pgTable(
+  "campusPass",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    reason: text("reason").notNull(),
+    /** "15:30" */
+    backBy: text("backBy").notNull(),
+    status: text("status").$type<PassStatus>().notNull().default("requested"),
+    decidedById: text("decidedById").references(() => users.id, { onDelete: "set null" }),
+    decidedByName: text("decidedByName").notNull().default(""),
+    decisionNote: text("decisionNote").notNull().default(""),
+    requestedAt: timestamp("requestedAt", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    leftAt: timestamp("leftAt", { mode: "date", withTimezone: true }),
+    returnedAt: timestamp("returnedAt", { mode: "date", withTimezone: true }),
+  },
+  (t) => [
+    index("campus_pass_day_idx").on(t.day),
+    index("campus_pass_user_idx").on(t.userId),
   ],
 );
 

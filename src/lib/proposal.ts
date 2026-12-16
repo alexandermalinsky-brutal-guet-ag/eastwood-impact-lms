@@ -1,9 +1,9 @@
 /**
  * Where a project stands, derived rather than stored.
  *
- * The platform does one thing: a student writes an Impact Proposal and a coach
- * approves it or sends it back. These five states are that loop, and every
- * surface — dashboard, coach queue, profile — reads them from here so they
+ * A student writes an Impact Proposal, a coach approves it or sends it back,
+ * the work happens, and the project finishes with a measured result. These six
+ * states are that line, and every surface — dashboard, coach queue, profile — reads them from here so they
  * cannot drift apart.
  */
 
@@ -12,6 +12,7 @@ export type ProposalState =
   | "with-coach"
   | "returned"
   | "approved"
+  | "finished"
   | "withdrawn";
 
 /** The fields the state is read from. Structural, so any query shape fits. */
@@ -21,10 +22,12 @@ type Proposal = {
   proposalSubmittedAt: Date | null;
   approvedAt: Date | null;
   returnedAt: Date | null;
+  finishedAt: Date | null;
 };
 
 export function proposalState(enrolment: Proposal): ProposalState {
   if (enrolment.status === "withdrawn") return "withdrawn";
+  if (enrolment.finishedAt) return "finished";
   if (enrolment.approvedAt) return "approved";
   if (enrolment.proposalSubmittedAt) return "with-coach";
   // Returned clears the submission, so this has to be checked after it.
@@ -55,10 +58,16 @@ export const PROPOSAL_STATES: Record<
     text: "text-mustard",
   },
   approved: {
-    label: "Approved",
-    next: "Approved — the work starts here",
+    label: "Underway",
+    next: "Do the work, and check in once a week",
     dot: "bg-forest-green",
     text: "text-forest-green",
+  },
+  finished: {
+    label: "Finished",
+    next: "Finished, with a result on record",
+    dot: "bg-deep-blue",
+    text: "text-deep-blue",
   },
   withdrawn: {
     label: "Withdrawn",

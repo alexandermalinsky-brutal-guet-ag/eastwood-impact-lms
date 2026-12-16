@@ -1,13 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
 import {
   createAttendanceSession,
+  deleteAttendanceSession,
   markAttendance,
   markRestPresent,
 } from "@/lib/actions";
-import { Button, buttonClass } from "@/components/ui";
+import { Button, ErrorNote, buttonClass } from "@/components/ui";
+import { useAction } from "@/components/useAction";
 import type { AttendanceStatus } from "@/db/schema";
 
 /** The four marks, in the order a register is usually read. */
@@ -19,12 +21,12 @@ const STATUSES: { key: AttendanceStatus; label: string; on: string }[] = [
 ];
 
 export function NewSessionForm() {
-  const [pending, start] = useTransition();
+  const { pending, error, submit } = useAction();
   const today = new Date().toISOString().slice(0, 10);
 
   return (
     <form
-      action={(formData) => start(() => void createAttendanceSession(formData))}
+      onSubmit={submit(createAttendanceSession)}
       className="card flex flex-wrap items-end gap-3 p-4"
     >
       <div>
@@ -48,6 +50,7 @@ export function NewSessionForm() {
       <Button type="submit" disabled={pending}>
         {pending ? "Opening…" : "Open register"}
       </Button>
+      <ErrorNote className="w-full">{error}</ErrorNote>
     </form>
   );
 }
@@ -64,7 +67,7 @@ export function Register({
   sessionId: string;
   roster: Row[];
 }) {
-  const [pending, start] = useTransition();
+  const { pending, error, run } = useAction();
   // Mirrors the server so a mark lands instantly; the action revalidates after.
   const [marks, setMarks] = useState<Record<string, AttendanceStatus | null>>(
     () => Object.fromEntries(roster.map((r) => [r.userId, r.status])),
@@ -75,13 +78,13 @@ export function Register({
 
   function mark(userId: string, status: AttendanceStatus) {
     setMarks((m) => ({ ...m, [userId]: status }));
-    start(() => void markAttendance(sessionId, userId, status, notes[userId] ?? ""));
+    run(() => markAttendance(sessionId, userId, status, notes[userId] ?? ""));
   }
 
   function saveNote(userId: string) {
     const status = marks[userId];
     if (!status) return;
-    start(() => void markAttendance(sessionId, userId, status, notes[userId] ?? ""));
+    run(() => markAttendance(sessionId, userId, status, notes[userId] ?? ""));
   }
 
   const unmarked = roster.filter((r) => !marks[r.userId]).length;
@@ -99,6 +102,9 @@ export function Register({
 
   return (
     <>
+      <ErrorNote className="mb-4">
+        {error ? `${error} Reload to see which marks were saved.` : ""}
+      </ErrorNote>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">
           {unmarked === 0
@@ -115,7 +121,7 @@ export function Register({
                 for (const r of roster) if (!next[r.userId]) next[r.userId] = "present";
                 return next;
               });
-              start(() => void markRestPresent(sessionId));
+              run(() => markRestPresent(sessionId));
             }}
             className={buttonClass("secondary")}
           >
@@ -173,5 +179,35 @@ export function Register({
         })}
       </div>
     </>
+  );
+}
+
+/** A register opened by mistake. Two clicks, because the marks go with it. */
+export function DeleteRegister({ sessionId, marked }: { sessionId: string; marked: number }) {
+  const { pending, error, run } = useAction();
+  const [asking, setAsking] = useState(false);
+
+  if (!asking) {
+    return (
+      <Button variant="danger" onClick={() => setAsking(true)}>Delete register</Button>
+    );
+  }
+  return (
+    <div className="w-full max-w-sm rounded-[14px] border border-red-300 bg-red-50 p-4">
+      <p className="font-bold text-ink">Delete this register?</p>
+      <p className="mt-1 text-sm text-ink">
+        {marked === 0
+          ? "Nobody is marked on it."
+          : `The ${marked} mark${marked === 1 ? "" : "s"} on it go too.`}{" "}
+        This cannot be undone.
+      </p>
+      <ErrorNote className="mt-3">{error}</ErrorNote>
+      <div className="mt-3 flex gap-2">
+        <Button variant="danger" disabled={pending} onClick={() => run(() => deleteAttendanceSession(sessionId))}>
+          {pending ? "Deleting…" : "Delete it"}
+        </Button>
+        <Button variant="ghost" disabled={pending} onClick={() => setAsking(false)}>Keep it</Button>
+      </div>
+    </div>
   );
 }

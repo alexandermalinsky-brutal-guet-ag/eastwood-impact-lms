@@ -1,15 +1,24 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { db, isDatabaseConfigured } from "@/db";
 import {
   attendance,
   attendanceSessions,
+  badges,
+  campusPasses,
+  checkIns,
   coachResources,
+  draftFeedback,
   enrolments,
+  evidence,
   projectIdeas,
+  projectMembers,
+  proposalReviews,
   users,
   type AttendanceStatus,
 } from "@/db/schema";
+import { schoolDay, weekOf } from "@/lib/dates";
+import { projectSignal } from "@/lib/progress";
 
 export type EnrolmentRow = typeof enrolments.$inferSelect;
 
@@ -27,14 +36,23 @@ async function safe<T>(run: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
+/** Projects somebody is on, whether they started them or were added. */
+const onProject = (userId: string) =>
+  or(
+    eq(enrolments.userId, userId),
+    inArray(
+      enrolments.id,
+      db()
+        .select({ id: projectMembers.enrolmentId })
+        .from(projectMembers)
+        .where(eq(projectMembers.userId, userId)),
+    ),
+  );
+
 export async function myEnrolments(userId: string) {
   return safe(
     () =>
-      db()
-        .select()
-        .from(enrolments)
-        .where(eq(enrolments.userId, userId))
-        .orderBy(desc(enrolments.joinedAt)),
+      db().select().from(enrolments).where(onProject(userId)).orderBy(desc(enrolments.joinedAt)),
     [] as EnrolmentRow[],
   );
 }
@@ -44,42 +62,75 @@ export async function myEnrolmentFor(userId: string, projectSlug: string) {
     const [row] = await db()
       .select()
       .from(enrolments)
-      .where(
-        and(
-          eq(enrolments.userId, userId),
-          eq(enrolments.projectSlug, projectSlug),
-        ),
-      )
+      .where(and(onProject(userId), eq(enrolments.projectSlug, projectSlug)))
       .limit(1);
     return row ?? null;
   }, null as EnrolmentRow | null);
 }
 
-export async function projectRoster(projectSlug: string) {
-  return safe(
-    () =>
-      db()
-        .select({
-          id: enrolments.id,
-          role: enrolments.role,
-          status: enrolments.status,
-          joinedAt: enrolments.joinedAt,
-          name: users.name,
-          email: users.email,
-        })
-        .from(enrolments)
-        .innerJoin(users, eq(enrolments.userId, users.id))
-        .where(eq(enrolments.projectSlug, projectSlug))
-        .orderBy(asc(enrolments.joinedAt)),
-    [] as {
-      id: string;
-      role: "member" | "lead";
-      status: "active" | "complete" | "withdrawn";
-      joinedAt: Date;
-      name: string | null;
-      email: string;
-    }[],
-  );
+/** Which of these projects this person has already checked in on this week. */
+export async function checkedInThisWeek(userId: string) {
+  return safe(async () => {
+    const rows = await db()
+      .select({ enrolmentId: checkIns.enrolmentId })
+      .from(checkIns)
+      .where(and(eq(checkIns.userId, userId), eq(checkIns.weekOf, weekOf())));
+    return rows.map((r) => r.enrolmentId);
+  }, [] as string[]);
+}
+
+export type TeamMember = { userId: string; name: string | null; email: string; owner: boolean };
+
+async function teamsFor(rows: { id: string; userId: string }[]) {
+  const teams = new Map<string, TeamMember[]>();
+  if (rows.length === 0) return teams;
+  const ids = rows.map((r) => r.id);
+  const [owners, members] = await Promise.all([
+    db()
+      .select({ enrolmentId: enrolments.id, userId: users.id, name: users.name, email: users.email })
+      .from(enrolments)
+      .innerJoin(users, eq(enrolments.userId, users.id))
+      .where(inArray(enrolments.id, ids)),
+    db()
+      .select({
+        enrolmentId: projectMembers.enrolmentId, userId: users.id, name: users.name, email: users.email,
+      })
+      .from(projectMembers)
+      .innerJoin(users, eq(projectMembers.userId, users.id))
+      .where(inArray(projectMembers.enrolmentId, ids))
+      .orderBy(asc(projectMembers.addedAt)),
+  ]);
+  for (const [list, owner] of [[owners, true], [members, false]] as const) {
+    for (const { enrolmentId, ...person } of list) {
+      teams.set(enrolmentId, [...(teams.get(enrolmentId) ?? []), { ...person, owner }]);
+    }
+  }
+  return teams;
+}
+
+/** Everything on a project's page besides the proposal itself. */
+export async function projectDetail(enrolment: EnrolmentRow) {
+  const here = enrolment.id;
+  return safe(async () => {
+    const [teams, history, weeks, proof, feedback] = await Promise.all([
+      teamsFor([enrolment]),
+      db().select().from(proposalReviews).where(eq(proposalReviews.enrolmentId, here))
+        .orderBy(desc(proposalReviews.createdAt)),
+      db().select().from(checkIns).where(eq(checkIns.enrolmentId, here))
+        .orderBy(desc(checkIns.weekOf), desc(checkIns.createdAt)),
+      db().select().from(evidence).where(eq(evidence.enrolmentId, here))
+        .orderBy(desc(evidence.createdAt)),
+      db().select().from(draftFeedback).where(eq(draftFeedback.enrolmentId, here))
+        .orderBy(desc(draftFeedback.createdAt)).limit(3),
+    ]);
+    return { team: teams.get(here) ?? [], history, checkIns: weeks, evidence: proof, feedback };
+  }, {
+    team: [] as TeamMember[],
+    history: [] as (typeof proposalReviews.$inferSelect)[],
+    checkIns: [] as (typeof checkIns.$inferSelect)[],
+    evidence: [] as (typeof evidence.$inferSelect)[],
+    feedback: [] as (typeof draftFeedback.$inferSelect)[],
+  });
 }
 
 /** Staff overview: everyone on the platform and how much they are carrying. */
@@ -95,7 +146,11 @@ export async function staffOverview() {
           grade: users.grade,
           phase: users.phase,
           enabled: users.active,
-          active: sql<number>`cast(count(*) filter (where ${enrolments.status} = 'active') as int)`,
+          // Their own projects, plus the ones they were added to.
+          active: sql<number>`cast(count(*) filter (where ${enrolments.status} = 'active') + (
+            select count(*) from "projectMember" m join "enrolment" e on e."id" = m."enrolmentId"
+            where m."userId" = "user"."id" and e."status" = 'active'
+          ) as int)`,
           withdrawn: sql<number>`cast(count(*) filter (where ${enrolments.status} = 'withdrawn') as int)`,
         })
         .from(users)
@@ -128,6 +183,7 @@ export async function myProfile(userId: string) {
         grade: users.grade,
         phase: users.phase,
         academicYear: users.academicYear,
+        emailAlerts: users.emailAlerts,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -141,6 +197,7 @@ export async function myProfile(userId: string) {
     grade: string | null;
     phase: "exploration" | "execution" | "legacy";
     academicYear: string | null;
+    emailAlerts: boolean;
     createdAt: Date;
   } | null);
 }
@@ -211,39 +268,241 @@ export async function proposalsAwaitingReview() {
 }
 
 /**
- * Every student project, for the coach's overview. One row each, with the
- * fields `proposalState` reads — the coach page does not need anything else.
+ * The coach's overview: every active student, and every project with the
+ * signal that says whether somebody should step in. Read in a handful of
+ * queries and joined here, because "latest check-in per person per project"
+ * is three lines of code and a page of SQL.
  */
-export async function studentProjects() {
+export async function coachOverview() {
+  return safe(async () => {
+    const [students, projects, weeks] = await Promise.all([
+      db()
+        .select({
+          id: users.id, name: users.name, email: users.email, grade: users.grade, phase: users.phase,
+        })
+        .from(users)
+        .where(and(eq(users.role, "student"), eq(users.active, true)))
+        .orderBy(asc(users.name)),
+      db()
+        .select({
+          id: enrolments.id, userId: enrolments.userId, projectSlug: enrolments.projectSlug,
+          ownTitle: enrolments.ownTitle, status: enrolments.status, problem: enrolments.problem,
+          proposalSubmittedAt: enrolments.proposalSubmittedAt, approvedAt: enrolments.approvedAt,
+          returnedAt: enrolments.returnedAt, finishedAt: enrolments.finishedAt,
+          withdrawnReason: enrolments.withdrawnReason,
+          coachId: enrolments.coachId, coachName: enrolments.coachName, joinedAt: enrolments.joinedAt,
+        })
+        .from(enrolments)
+        .innerJoin(users, eq(enrolments.userId, users.id))
+        .where(eq(users.role, "student"))
+        .orderBy(desc(enrolments.joinedAt)),
+      db()
+        .select({
+          id: checkIns.id, enrolmentId: checkIns.enrolmentId, userId: checkIns.userId,
+          byName: checkIns.byName, blocker: checkIns.blocker, coachReply: checkIns.coachReply,
+          createdAt: checkIns.createdAt,
+        })
+        .from(checkIns)
+        .orderBy(desc(checkIns.weekOf)),
+    ]);
+
+    const teams = await teamsFor(projects);
+    return {
+      students,
+      projects: projects.map((p) => {
+        // Newest first, so the first one seen for each person is their latest.
+        // Only that one counts: a blocker they have since moved past is over.
+        const latest = new Map<string, (typeof weeks)[number]>();
+        for (const w of weeks) {
+          if (w.enrolmentId === p.id && !latest.has(w.userId)) latest.set(w.userId, w);
+        }
+        const last = [...latest.values()];
+        const open = last.find((w) => w.blocker && !w.coachReply);
+        const times = last.map((w) => w.createdAt.getTime());
+        const lastCheckInAt = times.length ? new Date(Math.max(...times)) : null;
+        return {
+          ...p,
+          team: teams.get(p.id) ?? [],
+          lastCheckInAt,
+          blocker: open ? { checkInId: open.id, byName: open.byName, text: open.blocker } : null,
+          signal: projectSignal({ ...p, lastCheckInAt, openBlocker: open?.blocker ?? "" }),
+        };
+      }),
+    };
+  }, { students: [], projects: [] });
+}
+
+export type CoachOverview = Awaited<ReturnType<typeof coachOverview>>;
+
+/** Finished projects whose student has asked to be on the public page. */
+export async function showcaseRequests() {
   return safe(() =>
     db()
       .select({
-        enrolmentId: enrolments.id,
-        projectSlug: enrolments.projectSlug,
-        ownTitle: enrolments.ownTitle,
-        status: enrolments.status,
-        problem: enrolments.problem,
-        proposalSubmittedAt: enrolments.proposalSubmittedAt,
-        approvedAt: enrolments.approvedAt,
-        returnedAt: enrolments.returnedAt,
-        withdrawnReason: enrolments.withdrawnReason,
-        coachName: enrolments.coachName,
-        joinedAt: enrolments.joinedAt,
-        studentName: users.name,
-        studentEmail: users.email,
+        enrolmentId: enrolments.id, projectSlug: enrolments.projectSlug, title: enrolments.ownTitle,
+        summary: enrolments.showcaseSummary, showName: enrolments.showcaseName,
+        requestedAt: enrolments.showcaseRequestedAt, studentName: users.name,
+        indicatorName: enrolments.indicatorName, baseline: enrolments.indicatorBaseline,
+        result: enrolments.indicatorResult,
       })
       .from(enrolments)
       .innerJoin(users, eq(enrolments.userId, users.id))
-      .where(eq(users.role, "student"))
-      .orderBy(asc(users.name)),
-    [] as {
-      enrolmentId: string; projectSlug: string; ownTitle: string;
-      status: "active" | "withdrawn"; problem: string;
-      proposalSubmittedAt: Date | null; approvedAt: Date | null; returnedAt: Date | null;
-      withdrawnReason: string; coachName: string; joinedAt: Date;
-      studentName: string | null; studentEmail: string;
-    }[],
+      .where(and(
+        eq(enrolments.status, "active"),
+        isNotNull(enrolments.finishedAt),
+        isNotNull(enrolments.showcaseRequestedAt),
+        isNull(enrolments.showcasePublishedAt),
+      ))
+      .orderBy(asc(enrolments.showcaseRequestedAt)),
+    [],
   );
+}
+
+/**
+ * What the open internet sees. The columns are named one by one so that
+ * nothing about a student reaches this page by being added to the table
+ * later: no surname, no email, no grade, no team, no photographs.
+ */
+export async function showcase() {
+  return safe(async () => {
+    const rows = await db()
+      .select({
+        id: enrolments.id, title: enrolments.ownTitle, summary: enrolments.showcaseSummary,
+        indicatorName: enrolments.indicatorName, baseline: enrolments.indicatorBaseline,
+        target: enrolments.indicatorTarget, result: enrolments.indicatorResult,
+        finishedAt: enrolments.finishedAt, showName: enrolments.showcaseName, name: users.name,
+      })
+      .from(enrolments)
+      .innerJoin(users, eq(enrolments.userId, users.id))
+      .where(and(
+        eq(enrolments.status, "active"),
+        isNotNull(enrolments.finishedAt),
+        isNotNull(enrolments.showcasePublishedAt),
+      ))
+      .orderBy(desc(enrolments.showcasePublishedAt));
+    return rows.map(({ name, showName, ...row }) => ({
+      ...row,
+      firstName: showName ? (name ?? "").trim().split(/\s+/)[0] : "",
+    }));
+  }, []);
+}
+
+// ── Badges ──────────────────────────────────────────────────────────────────
+
+export async function myBadges(userId: string) {
+  return safe(() => db().select().from(badges).where(eq(badges.userId, userId)),
+    [] as (typeof badges.$inferSelect)[]);
+}
+
+export async function badgeClaims() {
+  return safe(() =>
+    db()
+      .select({
+        id: badges.id, badgeKey: badges.badgeKey, proof: badges.proof,
+        claimedAt: badges.claimedAt, studentName: users.name, studentEmail: users.email,
+      })
+      .from(badges)
+      .innerJoin(users, eq(badges.userId, users.id))
+      .where(and(isNull(badges.awardedAt), eq(badges.returnedComment, ""), eq(users.active, true)))
+      .orderBy(asc(badges.claimedAt)),
+    [],
+  );
+}
+
+// ── The school's totals ─────────────────────────────────────────────────────
+
+export async function schoolTotals() {
+  return safe(async () => {
+    const [[projects], [people], [weeks], [proof], byBadge] = await Promise.all([
+      db().select({
+        started: sql<number>`cast(count(*) as int)`,
+        underway: sql<number>`cast(count(*) filter (where ${enrolments.status} = 'active' and ${enrolments.approvedAt} is not null and ${enrolments.finishedAt} is null) as int)`,
+        finished: sql<number>`cast(count(*) filter (where ${enrolments.finishedAt} is not null) as int)`,
+        withdrawn: sql<number>`cast(count(*) filter (where ${enrolments.status} = 'withdrawn') as int)`,
+        reached: sql<number>`cast(coalesce(sum(${enrolments.peopleReached}) filter (where ${enrolments.finishedAt} is not null), 0) as int)`,
+        counted: sql<number>`cast(count(*) filter (where ${enrolments.finishedAt} is not null and ${enrolments.peopleReached} is not null) as int)`,
+      }).from(enrolments).innerJoin(users, eq(enrolments.userId, users.id)).where(eq(users.role, "student")),
+      db().select({
+        students: sql<number>`cast(count(*) as int)`,
+        // Written out by hand: Drizzle drops the table name from a column in a
+        // one-table select, and a bare "id" in the subquery means e."id".
+        onProject: sql<number>`cast(count(*) filter (where exists (
+          select 1 from "enrolment" e where e."status" = 'active' and (e."userId" = "user"."id"
+            or exists (select 1 from "projectMember" m where m."enrolmentId" = e."id" and m."userId" = "user"."id"))
+        )) as int)`,
+      }).from(users).where(and(eq(users.role, "student"), eq(users.active, true))),
+      db().select({ n: sql<number>`cast(count(*) as int)` }).from(checkIns),
+      db().select({ n: sql<number>`cast(count(*) as int)` }).from(evidence),
+      db().select({ key: badges.badgeKey, n: sql<number>`cast(count(*) as int)` })
+        .from(badges).where(isNotNull(badges.awardedAt)).groupBy(badges.badgeKey),
+    ]);
+    return { projects, people, checkIns: weeks.n, evidence: proof.n, badges: byBadge };
+  }, null);
+}
+
+// ── Leaving campus ──────────────────────────────────────────────────────────
+
+/**
+ * Deliberately not wrapped in `safe`. An empty list here reads as "everybody
+ * is on site", and a database that is down must never be able to say that.
+ */
+export async function campusToday() {
+  return db()
+    .select({
+      id: campusPasses.id, day: campusPasses.day, reason: campusPasses.reason,
+      backBy: campusPasses.backBy, status: campusPasses.status,
+      decidedByName: campusPasses.decidedByName, requestedAt: campusPasses.requestedAt,
+      leftAt: campusPasses.leftAt, returnedAt: campusPasses.returnedAt,
+      studentName: users.name, studentEmail: users.email, grade: users.grade,
+    })
+    .from(campusPasses)
+    .innerJoin(users, eq(campusPasses.userId, users.id))
+    .where(or(
+      eq(campusPasses.day, schoolDay()),
+      // Somebody who left yesterday and never came back is still out.
+      and(isNotNull(campusPasses.leftAt), isNull(campusPasses.returnedAt)),
+    ))
+    .orderBy(asc(campusPasses.requestedAt));
+}
+
+export async function myPasses(userId: string) {
+  return db().select().from(campusPasses).where(eq(campusPasses.userId, userId))
+    .orderBy(desc(campusPasses.requestedAt)).limit(10);
+}
+
+// ── Reminders ───────────────────────────────────────────────────────────────
+
+/**
+ * Who has not checked in this week, with the projects it is about. Projects
+ * approved during the week are left out: nobody is late on their first day.
+ */
+export async function missingCheckIns() {
+  const monday = weekOf();
+  const running = (await db()
+    .select({
+      id: enrolments.id, userId: enrolments.userId, title: enrolments.ownTitle,
+      approvedAt: enrolments.approvedAt,
+    })
+    .from(enrolments)
+    .where(and(
+      eq(enrolments.status, "active"),
+      isNotNull(enrolments.approvedAt),
+      isNull(enrolments.finishedAt),
+    ))).filter((p) => schoolDay(p.approvedAt!) < monday);
+  const [teams, done] = await Promise.all([
+    teamsFor(running),
+    db().select({ enrolmentId: checkIns.enrolmentId, userId: checkIns.userId })
+      .from(checkIns).where(eq(checkIns.weekOf, monday)),
+  ]);
+  const written = new Set(done.map((d) => `${d.enrolmentId}:${d.userId}`));
+  const missing = new Map<string, string[]>();
+  for (const project of running) {
+    for (const person of teams.get(project.id) ?? []) {
+      if (written.has(`${project.id}:${person.userId}`)) continue;
+      missing.set(person.userId, [...(missing.get(person.userId) ?? []), project.title]);
+    }
+  }
+  return missing;
 }
 
 /**
@@ -374,4 +633,18 @@ export async function attendanceRegister(sessionId: string) {
       status: AttendanceStatus | null; note: string | null; markedByName: string | null;
     }[];
   } | null);
+}
+
+/** Every mark on every register, flat, for the spreadsheet export. */
+export async function attendanceExport() {
+  return db()
+    .select({
+      date: attendanceSessions.date, session: attendanceSessions.title,
+      name: users.name, email: users.email, grade: users.grade,
+      status: attendance.status, note: attendance.note, markedBy: attendance.markedByName,
+    })
+    .from(attendance)
+    .innerJoin(attendanceSessions, eq(attendance.sessionId, attendanceSessions.id))
+    .innerJoin(users, eq(attendance.userId, users.id))
+    .orderBy(asc(attendanceSessions.date), asc(users.name));
 }

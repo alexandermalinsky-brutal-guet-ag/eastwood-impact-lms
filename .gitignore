@@ -19,3 +19,6 @@ roster-credentials-*.csv
 
 # Production data snapshots — never commit
 backups/
+
+# Files uploaded on a laptop with no Blob store connected
+.uploads/

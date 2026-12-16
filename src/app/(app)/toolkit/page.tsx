@@ -8,6 +8,7 @@ import { documents, practicesByPhase, resources } from "@/lib/curriculum";
 import { formatRelative } from "@/lib/dates";
 import { PHASES_OF_WORK } from "@/lib/handbook";
 import { coachResourceList } from "@/lib/queries";
+import { storageMode } from "@/lib/storage";
 
 export const metadata: Metadata = { title: "Resources" };
 export const dynamic = "force-dynamic";
@@ -87,7 +88,7 @@ export default async function ToolkitPage() {
           </section>
         ) : null}
 
-        <CoachFiles files={files} canManage={user.role !== "student"} />
+        <CoachFiles files={files} canManage={user.role !== "student"} storage={storageMode()} />
 
         <section>
           <h2 className="mb-1 text-xl font-bold tracking-tight text-ink">Where this comes from</h2>

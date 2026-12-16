@@ -17,19 +17,39 @@ attendance register.
 | Landing | `/` | Public front page; redirects to the dashboard once signed in |
 | Dashboard | `/dashboard` | Your projects, where each proposal stands, your attendance |
 | Project Hub | `/projects` | The ideas board — what students put up for each other |
-| Project workspace | `/projects/[slug]` | The Impact Proposal, and its approval |
+| Project workspace | `/projects/[slug]` | The proposal and its approval, then weekly check-ins, evidence, the team and the result |
+| Impact Report | `/projects/[slug]/report` | A finished project on paper; print it or save it as a PDF |
+| Showcase | `/showcase` | Public. Finished projects a student put forward and a coach published |
+| Campus | `/campus` | Students ask to leave, staff approve, students sign out and back in |
 | Toolkit | `/toolkit` | Teaching practices, grouped by the phase they help with |
 | Handbook | `/handbook` | How to run a project here, in one page |
-| Profile | `/profile` | Your phase of the programme, and every project you have started |
-| Coach | `/coach` | Proposals waiting on you, and where every student stands |
+| Profile | `/profile` | Your phase, projects, skill badges, password and email setting |
+| Coach | `/coach` | Proposals waiting on you, who is stuck or quiet, and every student |
+| School totals | `/coach/totals` | Counts across the whole programme |
 | Attendance | `/attendance` | The weekly work-session registers |
 | Accounts | `/admin/users` | Adding and managing people |
 
 ### What it does, and what it does not
 
-**One loop.** A student starts a project, picks the coach they are assigned
-to, writes an Impact Proposal, and sends it to that coach, who approves it or
-sends it back with a reason. That is the whole platform.
+**One line, from idea to result.** A student starts a project, picks the coach
+they are assigned to, writes an Impact Proposal, and sends it to that coach,
+who approves it or sends it back with a reason. Every round is kept. Then the
+student checks in once a week, adds evidence, and finishes by measuring the
+indicator again next to its target.
+
+Some parts need a key before they do anything. Without one the app works and
+the feature is simply off:
+
+| Feature | Needs | Without it |
+| --- | --- | --- |
+| Photos and files | `BLOB_READ_WRITE_TOKEN` (a **private** store) | Links only. On a laptop, files go to `.uploads/` |
+| Email alerts | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` | Logged, not sent |
+| Friday check-in reminder | `CRON_SECRET`, plus email | The job refuses to run |
+| Google sign-in | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Email and password only |
+| AI questions on a draft | `ANTHROPIC_API_KEY` **and** `AI_FEEDBACK=on` | No button, nothing sent |
+
+The Friday reminder does not know about school holidays. Pause the cron job in
+Vercel before one, or students get an email about a week they were away.
 
 Starting a project is two steps — what it is, then who is coaching you. The
 first step has a second way out: an idea worth doing that you are not going to
@@ -43,11 +63,10 @@ extractor now carries the hand-edited `phase` and `written` fields across a
 regeneration instead of resetting them — without that, running it emptied the
 toolkit.
 
-The rest of the programme — the dated plan, the kanban board, reflection
-cycles, evidence, the level map, scorecards and the final report — was built
-and then deliberately removed, to get back to something small enough to pilot.
-The tables went with it (migration `0010`). Git history has all of it if any
-of it comes back.
+The dated plan, the kanban board, reflection cycles, the level map and
+scorecards were built and then deliberately removed, to get back to something
+small enough to pilot (migration `0010`). Evidence and the report came back in
+`0016` in a much smaller form. Git history has the rest.
 
 ### The six strands
 
@@ -69,16 +88,18 @@ readiness is scope, ambition and independence.
 3. **Development, Coaching & Execution** → reflection logs, mini-showcases
 4. **Presentation, Reflection & Evaluation** → final outcome, portfolio, panel
 
-The platform covers stage 1 and the gate at the top of stage 2. The rest
-happens, it just does not live here.
+The platform covers stage 1, the approval gate in stage 2, a weekly check-in
+and evidence for stage 3, and the measured result in stage 4. Goals, charters
+and panels happen, they just do not live here.
 
 `src/lib/handbook.ts` holds the definitions the app still renders — the
 phases of work, the proposal fields and the progression phases. It is the
 single place to change if the handbook is revised.
 
-**Stage 2 is an approval gate.** A student can only advance one stage at a
-time, and cannot move themselves into or through approval — a coach does that.
-The rule lives in `setStage` in `src/lib/actions.ts`, not just in the UI.
+**Stage 2 is an approval gate.** Check-ins, evidence and the result only open
+once a coach has approved the proposal, and an approved proposal can no longer
+be edited. The rules live in `src/lib/actions.ts` and in `assertUnderway` in
+`src/lib/guards.ts`, not just in the UI.
 
 ---
 
@@ -216,8 +237,9 @@ Passwords are generated, never read from the file, and written to a gitignored
 `roster-credentials-<date>.csv`. Hand them out individually and delete it.
 
 Re-running is safe: an existing email is updated rather than duplicated, and
-its password is left alone unless you pass `--reset-existing`. That matters —
-re-importing a roster should never lock the school out mid-term.
+its password is left alone unless you pass `--reset-existing`. A column you
+leave out, or a blank cell, leaves that detail as it is; somebody archived
+stays archived. Only new accounts get the defaults (student, Exploration).
 
 Against production: `npm run roster:prod -- …`.
 
@@ -228,7 +250,7 @@ Accounts carry `grade`, `phase`, `academicYear` and `active`.
 **Phase is the field that means something.** The handbook is explicit that
 progression is by demonstrated readiness, not chronological age, so nothing in
 the app gates on `grade` — a coach moves a student between Exploration,
-Execution & Leadership and Legacy from `/admin/users`, and the student sees
+Execution & Leadership and Legacy from `/coach` or `/admin/users`, and the student sees
 where they are on `/profile`. `academicYear` lets a cohort be rolled over without
 deleting history; `active` archives a leaver without destroying their record.
 
@@ -281,7 +303,8 @@ is data; having an account is a decision somebody makes.
 
 Sign-in is email and password by default. To add Google Workspace sign-in, set
 `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`; accounts still have to exist on the
-platform first, and are restricted to `ALLOWED_EMAIL_DOMAIN`. The platform is
+platform first, and are restricted to `ALLOWED_EMAIL_DOMAIN` (comma-separated
+for more than one). The platform is
 not self-service by design.
 
 ### Roles
@@ -309,5 +332,8 @@ pretending — while still adding people.
   files inside `node_modules` and even `.git/refs` as `<name> 2`, which broke
   `tsc`. If that recurs: `find . -name "* 2" -delete`. Moving the repo out of
   the synced folder avoids it entirely.
-- Every write goes through an ownership check in `src/lib/actions.ts` — a
-  guessed id cannot reach another student's board.
+- Every write starts with a check from `src/lib/guards.ts` — a guessed id
+  cannot reach another student's project. A new Server Action needs one too.
+- Server Actions return their errors instead of throwing them, because Next
+  hides thrown messages in production. Wrap the body in `attempt` and call it
+  through `useAction` or `unwrap` (see `src/lib/result.ts`).

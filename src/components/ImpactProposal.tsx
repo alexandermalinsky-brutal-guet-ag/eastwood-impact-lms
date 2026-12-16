@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { approveProposal, returnProposal, saveImpactProposal, submitProposal } from "@/lib/actions";
 import { buttonClass } from "@/components/ui";
 import { INDICATOR_FIELDS, PROPOSAL_FIELDS } from "@/lib/handbook";
-import type { enrolments as enrolmentsTable } from "@/db/schema";
-import { formatDate } from "@/lib/dates";
+import { requestDraftFeedback } from "@/lib/project-actions";
+import { useAction } from "@/components/useAction";
+import type { draftFeedback, enrolments as enrolmentsTable, proposalReviews } from "@/db/schema";
+import { formatDate, formatDateTime } from "@/lib/dates";
 
 type Enrolment = typeof enrolmentsTable.$inferSelect;
 
@@ -18,32 +20,35 @@ export function ImpactProposal({
   enrolment,
   canEdit,
   canReview,
+  history,
+  feedback,
+  feedbackEnabled,
 }: {
   enrolment: Enrolment;
   canEdit: boolean;
   canReview: boolean;
+  /** Every time it was sent, returned or approved, newest first. */
+  history: (typeof proposalReviews.$inferSelect)[];
+  feedback: (typeof draftFeedback.$inferSelect)[];
+  feedbackEnabled: boolean;
 }) {
-  const [pending, start] = useTransition();
+  const { pending, error, run, submit } = useAction();
   const [editing, setEditing] = useState(!enrolment.problem && canEdit);
   const [showExamples, setShowExamples] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
-  const [error, setError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
 
   /**
-   * Every action here used to be awaited bare inside the transition, so a
-   * rejection — a stale enrolment, a proposal missing its target — took the
-   * whole page down with a server error instead of saying what was wrong.
+   * The banner sits at the top of the form, but the buttons that can fail sit
+   * at the bottom of it — "Submit for approval" is a screen and a half below.
+   * A student who submitted an incomplete proposal watched nothing happen.
+   * Bring the message to where they are, and focus it so it is announced.
    */
-  function run(work: () => Promise<void>) {
-    start(async () => {
-      setError("");
-      try {
-        await work();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "That did not work.");
-      }
-    });
-  }
+  useEffect(() => {
+    if (!error) return;
+    errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    errorRef.current?.focus();
+  }, [error]);
 
   const submitted = Boolean(enrolment.proposalSubmittedAt);
   const approved = Boolean(enrolment.approvedAt);
@@ -51,7 +56,12 @@ export function ImpactProposal({
   return (
     <section className="space-y-5">
       {error ? (
-        <p className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+        <p
+          ref={errorRef}
+          role="alert"
+          tabIndex={-1}
+          className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 outline-none"
+        >
           {error}
         </p>
       ) : null}
@@ -59,14 +69,14 @@ export function ImpactProposal({
       {enrolment.returnedComment ? (
         <div className="rounded-[14px] border border-mustard/50 bg-mustard/10 p-5">
           <p className="font-bold text-ink">Your coach sent this back</p>
-          <p className="mt-1.5 text-sm leading-relaxed text-ink">{enrolment.returnedComment}</p>
+          <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-ink">{enrolment.returnedComment}</p>
           <p className="mt-2 text-xs text-muted">Revise it below and submit again.</p>
         </div>
       ) : null}
 
       {editing ? (
         <form
-          action={(fd) => run(async () => { await saveImpactProposal(enrolment.id, fd); setEditing(false); })}
+          onSubmit={submit((fd) => saveImpactProposal(enrolment.id, fd), () => setEditing(false))}
           className="card space-y-5 p-5"
         >
           {PROPOSAL_FIELDS.map((f) => (
@@ -205,7 +215,7 @@ export function ImpactProposal({
             <div className="mt-4 border-t border-line pt-4">
               {returning ? (
                 <form
-                  action={(fd) => run(async () => { await returnProposal(enrolment.id, fd); setReturning(false); })}
+                  onSubmit={submit((fd) => returnProposal(enrolment.id, fd), () => setReturning(false))}
                   className="space-y-2"
                 >
                   <label htmlFor="return-comment" className="block text-sm font-bold text-ink">
@@ -246,6 +256,56 @@ export function ImpactProposal({
           </p>
         </div>
       )}
+
+      {(feedbackEnabled && canEdit && !submitted && !approved) || feedback.length > 0 ? (
+        <div className="card p-5">
+          <h3 className="font-bold text-ink">Questions from the AI</h3>
+          <p className="mt-1 text-sm text-muted">
+            It reads the saved proposal and asks what a coach might ask. It does not see your name,
+            it can be wrong, and your coach can read what it says. Keep other people&rsquo;s names out
+            of the proposal before you use it.
+          </p>
+          {feedback.map((f) => (
+            <div key={f.id} className="mt-4 border-t border-line pt-3 text-sm leading-relaxed text-ink">
+              <p className="text-xs text-muted">{formatDateTime(f.createdAt)}</p>
+              <p className="mt-1">{f.strength}</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {f.questions.map((q) => <li key={q}>{q}</li>)}
+              </ul>
+            </div>
+          ))}
+          {feedbackEnabled && canEdit && !submitted && !approved ? (
+            <button
+              type="button" disabled={pending || editing}
+              onClick={() => run(() => requestDraftFeedback(enrolment.id))}
+              className={`${buttonClass("secondary")} mt-4`}
+            >
+              {pending ? "Reading…" : editing ? "Save first" : "Ask about my draft"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {history.length > 0 ? (
+        <details className="card p-5" open={canReview && !approved}>
+          <summary className="cursor-pointer font-bold text-ink">
+            History <span className="font-normal text-muted">({history.length})</span>
+          </summary>
+          <ol className="mt-3 space-y-3 text-sm">
+            {history.map((h) => (
+              <li key={h.id} className="border-l-2 border-line pl-3">
+                <p className="text-muted">
+                  <b className="text-ink">{HISTORY[h.kind]}</b>
+                  {h.byName ? ` by ${h.byName}` : ""} · {formatDateTime(h.createdAt)}
+                </p>
+                {h.comment ? <p className="mt-1 whitespace-pre-line text-ink">{h.comment}</p> : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
     </section>
   );
 }
+
+const HISTORY = { submitted: "Sent", returned: "Sent back", approved: "Approved" } as const;

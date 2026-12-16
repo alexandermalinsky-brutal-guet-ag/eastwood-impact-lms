@@ -1,18 +1,19 @@
 "use client";
 
-import { upload } from "@vercel/blob/client";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 
 import { removeCoachResource, saveCoachResource } from "@/lib/actions";
+import { unwrap } from "@/lib/unwrap";
 import { Modal } from "@/components/Modal";
 import { Button, buttonClass } from "@/components/ui";
+import { MAX_BYTES, readableSize, uploadFile } from "@/components/uploadFile";
+import type { StorageMode } from "@/lib/storage";
 
 export type CoachFile = {
   id: string;
   title: string;
   note: string;
-  url: string;
   fileName: string;
   contentType: string;
   size: number;
@@ -20,16 +21,6 @@ export type CoachFile = {
   /** Formatted on the server — see formatRelative. */
   posted: string;
 };
-
-/** 25MB, matching the cap the upload route puts on the token it issues. */
-const MAX_BYTES = 25 * 1024 * 1024;
-
-function readableSize(bytes: number): string {
-  if (bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /** A short, plain label for the badge. "PDF" beats the full MIME type. */
 function kindOf(file: CoachFile): string {
@@ -50,10 +41,12 @@ function kindOf(file: CoachFile): string {
 export function CoachFiles({
   files,
   canManage,
+  storage,
 }: {
   files: CoachFile[];
   /** Coaches and admins. Students see the list and nothing else. */
   canManage: boolean;
+  storage: StorageMode;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -88,25 +81,13 @@ export function CoachFiles({
     setBusy(true);
     setError("");
     try {
-      // Straight from the browser to the blob store. It does not pass through
-      // a Server Action, which would cap the body at 1MB.
-      const blob = await upload(chosen.name, chosen, {
-        access: "public",
-        handleUploadUrl: "/api/resources/upload",
-      });
-
-      const fd = new FormData();
+      const fd = await uploadFile(chosen, { mode: storage, folder: "resources/", target: "resource" });
       fd.set("title", title);
       fd.set("note", note);
-      fd.set("url", blob.url);
-      fd.set("pathname", blob.pathname);
-      fd.set("fileName", chosen.name);
-      fd.set("contentType", chosen.type);
-      fd.set("size", String(chosen.size));
 
       start(async () => {
         try {
-          await saveCoachResource(fd);
+          await unwrap(saveCoachResource(fd));
           close();
           router.refresh();
         } catch (e) {
@@ -124,7 +105,7 @@ export function CoachFiles({
     start(async () => {
       setError("");
       try {
-        await removeCoachResource(file.id);
+        await unwrap(removeCoachResource(file.id));
         router.refresh();
       } catch (e) {
         setError(e instanceof Error ? e.message : "That did not work.");
@@ -143,7 +124,9 @@ export function CoachFiles({
             Worksheets, forms and slides handed out for the programme.
           </p>
         </div>
-        {canManage ? (
+        {canManage && storage === "off" ? (
+          <p className="text-sm text-muted">Adding files is not switched on yet.</p>
+        ) : canManage ? (
           <Button variant="secondary" onClick={() => { setOpen(true); setError(""); }}>
             Add a file
           </Button>
@@ -179,7 +162,7 @@ export function CoachFiles({
               </div>
 
               <a
-                href={file.url}
+                href={`/api/files/resource/${file.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-3 font-bold leading-snug text-ink hover:text-royal-purple hover:underline"

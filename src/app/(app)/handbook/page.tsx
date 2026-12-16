@@ -4,10 +4,8 @@ import Link from "next/link";
 export const metadata: Metadata = { title: "How IMPACT works" };
 
 /**
- * One page, and only what the platform actually does today: you write an
- * Impact Proposal and a coach approves it or sends it back. The phases,
- * levels and evidence this page used to describe are the programme's shape,
- * not something anyone can do here yet — so they are not promised here.
+ * One page, and only what the platform actually does today. If a feature is
+ * removed, take it off here too: this page once promised things nobody could do.
  */
 export default function HowItWorks() {
   return (
@@ -52,6 +50,8 @@ export default function HowItWorks() {
             ["Write the Impact Proposal", "The three questions above, plus what you will deliver, what you need, and the main risk. Every field shows you a strong answer and a weak one."],
             ["Send it to a coach", "They read it and either approve it or send it back saying what is missing."],
             ["Revise and send it again", "Sent back is not failed. It means someone told you exactly what would make it work."],
+            ["Do the work, and check in once a week", "What you did, what is next, what is blocking you. Two minutes. Add photos and files as you go."],
+            ["Measure it again", "Put the new number next to the old one and say what happened. That finishes the project and gives you an Impact Report."],
           ].map(([step, what], i) => (
             <li key={step} className="card flex gap-4 p-5">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-deep-blue text-xs font-bold text-white">
@@ -65,8 +65,8 @@ export default function HowItWorks() {
           ))}
         </ol>
         <p className="mt-4 text-sm leading-relaxed text-muted">
-          That is everything the platform does today. The rest of the programme — the plan, the
-          work, the evidence, the final showcase — still happens, it just does not live here yet.
+          You can add teammates at any point. When it is finished you can ask for it to go on the
+          public page; nothing is shown there unless you ask and a coach agrees.
         </p>
       </section>
 
@@ -78,6 +78,9 @@ export default function HowItWorks() {
             ["Indicator", "That number. Where it is today, and where you want it."],
             ["Approved", "A coach has read your proposal and agreed it is a real project."],
             ["Sent back", "A coach has told you what is missing. You revise and send it again."],
+            ["Check-in", "Three lines a week while a project is running. If something is blocking you, your coach sees that first."],
+            ["Result", "The same number, measured again at the end. Missing the target is still a result."],
+            ["Badge", "For something you did, not something you attended. You say what, a coach decides."],
           ].map(([term, meaning]) => (
             <div key={term} className="grid gap-1 px-5 py-4 sm:grid-cols-[13rem_1fr] sm:gap-5">
               <dt className="font-bold text-ink">{term}</dt>

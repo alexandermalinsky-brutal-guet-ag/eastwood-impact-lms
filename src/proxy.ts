@@ -4,12 +4,17 @@ import { authConfig } from "@/auth.config";
 
 const { auth } = NextAuth(authConfig);
 
-const PUBLIC_PREFIXES = ["/signin", "/api/auth"];
+/**
+ * Open to anyone. The showcase holds only what a student asked to publish and
+ * a coach agreed to; the reminder job checks its own secret; a phone fetches
+ * the manifest without cookies.
+ */
+const PUBLIC_PREFIXES = ["/signin", "/api/auth", "/showcase", "/api/cron", "/manifest.webmanifest"];
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;
   const isPublic =
-    pathname === "/" || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p));
+    pathname === "/" || PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
   if (!req.auth && !isPublic) {
     const signin = new URL("/signin", req.nextUrl.origin);

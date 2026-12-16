@@ -60,3 +60,29 @@ export function formatRelative(value: Date, now: Date = new Date()): string {
   }
   return "just now";
 }
+
+/** Today on the school's calendar, "2026-12-16" — not the server's. */
+export function schoolDay(now: Date = new Date()): string {
+  // en-CA formats as YYYY-MM-DD.
+  return now.toLocaleDateString("en-CA", { timeZone: ZONE });
+}
+
+/** The time on the school's clock, "15:05". Sorts and compares as text. */
+export function schoolTime(now: Date = new Date()): string {
+  return now.toLocaleTimeString("en-GB", {
+    timeZone: ZONE, hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+}
+
+/** Shifts a calendar day, staying on the calendar across a clock change. */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** The Monday of the week a day falls in. */
+export function weekOf(day: string = schoolDay()): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return addDays(day, -((weekday + 6) % 7));
+}

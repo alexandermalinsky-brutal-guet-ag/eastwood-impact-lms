@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   description:
     "The project learning platform for the IMPACT programme at Eastwood Montreux International School.",
   applicationName: "IMPACT",
+  appleWebApp: { capable: true, title: "IMPACT" },
   robots: { index: false, follow: false },
 };
 

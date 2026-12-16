@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { addProjectIdea, startOwnProject } from "@/lib/actions";
+import { unwrap } from "@/lib/unwrap";
 import { CoachChoice, type Coach } from "@/components/CoachChoice";
 import { Modal } from "@/components/Modal";
 import { buttonClass } from "@/components/ui";
@@ -61,7 +62,7 @@ export function StartProject({ coaches, large = false }: { coaches: Coach[]; lar
     run(async () => {
       const fd = fields();
       fd.set("coachId", coachId);
-      const slug = await startOwnProject(fd);
+      const slug = await unwrap(startOwnProject(fd));
       close();
       router.push(`/projects/${slug}`);
     });
@@ -69,7 +70,7 @@ export function StartProject({ coaches, large = false }: { coaches: Coach[]; lar
 
   function suggest() {
     run(async () => {
-      await addProjectIdea(fields());
+      await unwrap(addProjectIdea(fields()));
       close();
       router.push("/projects#ideas");
     });

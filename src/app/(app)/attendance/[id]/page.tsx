@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
-import { Register } from "@/components/Attendance";
+import { DeleteRegister, Register } from "@/components/Attendance";
 import { SectionHeading } from "@/components/ui";
 import { formatDueDate } from "@/lib/dates";
 import { attendanceRegister } from "@/lib/queries";
@@ -40,6 +40,13 @@ export default async function RegisterPage({
       </div>
 
       <Register sessionId={data.session.id} roster={data.roster} />
+
+      <div className="mt-10 border-t border-line pt-5">
+        <DeleteRegister
+          sessionId={data.session.id}
+          marked={data.roster.filter((r) => r.status).length}
+        />
+      </div>
     </>
   );
 }

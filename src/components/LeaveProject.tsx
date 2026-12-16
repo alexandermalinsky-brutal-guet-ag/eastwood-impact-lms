@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
 import { leaveProject, rejoinProject } from "@/lib/actions";
-import { Button, buttonClass } from "@/components/ui";
+import { Button, ErrorNote, buttonClass } from "@/components/ui";
+import { useAction } from "@/components/useAction";
 
 /**
  * Getting off a project. Approval is the line: before it, the project is a
@@ -21,7 +22,7 @@ export function LeaveProject({
   approved: boolean;
   withdrawnReason: string;
 }) {
-  const [pending, start] = useTransition();
+  const { pending, error, run, submit } = useAction();
   const [leaving, setLeaving] = useState(false);
 
   if (status === "withdrawn") {
@@ -34,11 +35,12 @@ export function LeaveProject({
         <Button
           variant="secondary"
           disabled={pending}
-          onClick={() => start(() => void rejoinProject(enrolmentId))}
+          onClick={() => run(() => rejoinProject(enrolmentId))}
           className="mt-3 w-full"
         >
           Pick it back up
         </Button>
+        <ErrorNote className="mt-3">{error}</ErrorNote>
       </div>
     );
   }
@@ -46,6 +48,7 @@ export function LeaveProject({
   if (leaving) {
     return (
       <div className="w-full max-w-sm rounded-[14px] border border-mustard/50 bg-mustard/5 p-5">
+        <ErrorNote className="mb-3">{error}</ErrorNote>
         {approved ? (
           <>
             <h3 className="font-bold text-ink">Withdraw from this project?</h3>
@@ -59,7 +62,7 @@ export function LeaveProject({
             </p>
 
             <form
-              action={(formData) => start(() => void leaveProject(enrolmentId, formData))}
+              onSubmit={submit((formData) => leaveProject(enrolmentId, formData))}
               className="mt-4 space-y-2"
             >
               <label htmlFor="withdraw-reason" className="block text-xs font-bold uppercase tracking-wider text-muted">
@@ -96,7 +99,7 @@ export function LeaveProject({
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => start(() => void leaveProject(enrolmentId))}
+                onClick={() => run(() => leaveProject(enrolmentId))}
                 className={buttonClass("danger")}
               >
                 {pending ? "Removing…" : "Remove it"}

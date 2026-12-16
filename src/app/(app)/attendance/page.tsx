@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { NewSessionForm } from "@/components/Attendance";
-import { Empty, SectionHeading } from "@/components/ui";
+import { Empty, SectionHeading, buttonClass } from "@/components/ui";
 import { formatDueDate } from "@/lib/dates";
 import { attendanceSessionList } from "@/lib/queries";
 
@@ -28,6 +28,12 @@ export default async function AttendancePage() {
         eyebrow="Attendance"
         title="Registers"
         description="One register per structured work session. Mark present, late, excused or absent — students see their own record on their dashboard."
+        action={
+          sessions.length > 0 ? (
+            // A plain link: next/link would try to fetch the file as a page.
+            <a href="/api/export/attendance" download className={buttonClass("ghost")}>Download for Excel</a>
+          ) : null
+        }
       />
 
       <NewSessionForm />
